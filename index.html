@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guest House Demo</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      background: #f3f5f9;
+      color: #222;
+    }
+    header {
+      background: #1f3a5f;
+      color: #fff;
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    main {
+      padding: 16px;
+      max-width: 1000px;
+      margin: auto;
+    }
+    .card {
+      background: #fff;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.15);
+    }
+    input, select, button {
+      box-sizing: border-box;
+      padding: 8px;
+      margin: 4px 4px 4px 0;
+      font-size: 14px;
+    }
+    button {
+      background: #1f3a5f;
+      color: #fff;
+      border: 0;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      min-width: 800px;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 6px;
+      text-align: left;
+    }
+    th { background: #e8edf5; }
+    .free { background: #caecc8; }
+    .busy { background: #f9bebe; }
+    .ooo { background: #e0e0e0; }
+    .hidden { display: none; }
+    .stats span {
+      display: inline-block;
+      margin-right: 16px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div><b>Guest House Demo</b> (sample data only)</div>
+    <div id="who"></div>
+  </header>
+
+  <main>
+    <div id="loginBox" class="card">
+      <h3>Login</h3>
+      <input id="user" placeholder="User ID">
+      <input id="pass" type="password" placeholder="Password">
+      <button onclick="doLogin()">Login</button>
+      <p id="loginMsg" style="color:#b00"></p>
+      <p><small>Demo logins: bhaskara / demo123, pro / demo123, director / demo123</small></p>
+    </div>
+
+    <div id="app" class="hidden"></div>
+  </main>
+
+  <script>
+    // ---------- SAMPLE DATA ----------
+    const USERS = {
+      bhaskara: { pass: 'demo123', role: 'guesthouse', house: 'Bhaskara' },
+      kalpana: { pass: 'demo123', role: 'guesthouse', house: 'Kalpana' },
+      rohini: { pass: 'demo123', role: 'guesthouse', house: 'Rohini' },
+      pro: { pass: 'demo123', role: 'all' },
+      director: { pass: 'demo123', role: 'all' },
+      devteam: { pass: 'demo123', role: 'all' }
+    };
+
+    const RATES = { 'Officer': 400, 'Regular employee': 200 };
+
+    // Rooms: Bhaskara has 11 suites (1 king bed) and 61 normal rooms (2 beds)
+    function makeRooms(house, suites, normals) {
+      const list = [];
+      for (let i = 1; i <= suites; i++) {
+        list.push({ house, no: 'S' + i, type: 'Suite', beds: 1, status: 'available' });
+      }
+      for (let i = 1; i <= normals; i++) {
+        list.push({ house, no: 'N' + i, type: 'Normal', beds: 2, status: 'available' });
+      }
+      return list;
+    }
+
+    let ROOMS = [].concat(
+      makeRooms('Bhaskara', 11, 61),
+      makeRooms('Kalpana', 5, 20),
+      makeRooms('Rohini', 5, 20)
+    );
+    ROOMS.find(r => r.house === 'Bhaskara' && r.no === 'N60').status = 'outoforder';
+
+    let BOOKINGS = [];
+    let currentUser = null;
+    let searchText = '';
+
+    // ---------- HELPERS ----------
+    function today() {
+      const date = new Date();
+      const offset = date.getTimezoneOffset();
+      return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10);
+    }
+
+    function nightsBetween(a, b) {
+      return Math.max(1, Math.round((new Date(b) - new Date(a)) / 86400000));
+    }
+
+    function overlaps(aIn, aOut, bIn, bOut) {
+      return aIn < bOut && bIn < aOut;
+    }
+
+    function roomIsFree(house, no, checkIn, checkOut, ignoreId) {
+      const room = ROOMS.find(r => r.house === house && r.no === no);
+      if (!room || room.status === 'outoforder') return false;
+      return !BOOKINGS.some(b =>
+        b.id !== ignoreId &&
+        b.house === house &&
+        b.room === no &&
+        overlaps(checkIn, checkOut, b.checkIn, b.checkOut)
+      );
+    }
+
+    function visibleHouses() {
+      if (currentUser.role === 'all') return ['Bhaskara', 'Kalpana', 'Rohini'];
+      return [currentUser.house];
+    }
+
+    // ---------- LOGIN ----------
+    function doLogin() {
+      const u = document.getElementById('user').value.trim().toLowerCase();
+      const p = document.getElementById('pass').value;
+      if (USERS[u] && USERS[u].pass === p) {
+        currentUser = Object.assign({ id: u }, USERS[u]);
+        document.getElementById('loginBox').classList.add('hidden');
+        document.getElementById('app').classList.remove('hidden');
+        document.getElementById('who').innerHTML =
+          u + ' <button onclick="location.reload()">Logout</button>';
+        render();
+      } else {
+        document.getElementById('loginMsg').textContent = 'Wrong user ID or password';
+      }
+    }
+
+    // ---------- BOOKING ----------
+    function addBooking() {
+      const house = document.getElementById('bHouse').value;
+      const room = document.getElementById('bRoom').value;
+      const checkIn = document.getElementById('bIn').value;
+      const checkOut = document.getElementById('bOut').value;
+      const name = document.getElementById('bName').value.trim();
+      if (!name || !checkIn || !checkOut || checkOut <= checkIn) {
+        alert('Please fill name and valid dates');
+        return;
+      }
+      if (!roomIsFree(house, room, checkIn, checkOut)) {
+        alert('Room is not free on those dates');
+        return;
+      }
+      const cat = document.getElementById('bRate').value;
+      BOOKINGS.push({
+        id: Date.now(),
+        house,
+        room,
+        name,
+        code: document.getElementById('bCode').value,
+        designation: document.getElementById('bDesig').value,
+        phone: document.getElementById('bPhone').value,
+        destination: document.getElementById('bDest').value,
+        checkIn,
+        checkOut,
+        category: cat,
+        rate: RATES[cat]
+      });
+      render();
+    }
+
+    function extendStay(id) {
+      const b = BOOKINGS.find(x => x.id === id);
+      const newOut = prompt('New check-out date (YYYY-MM-DD)', b.checkOut);
+      if (!newOut || newOut <= b.checkIn) return;
+      if (!roomIsFree(b.house, b.room, b.checkIn, newOut, b.id)) {
+        alert('Cannot extend: this room is booked by someone else on those dates. Please choose another room.');
+        return;
+      }
+      b.checkOut = newOut;
+      render();
+    }
+
+    function removeBooking(id) {
+      BOOKINGS = BOOKINGS.filter(x => x.id !== id);
+      render();
+    }
+
+    // ---------- SCREENS ----------
+    function render() {
+      const houses = visibleHouses();
+      let html = '';
+
+      html += '<div class="card"><input id="search" placeholder="Search name, employee code, room, designation" value="' +
+        searchText +
+        '" oninput="searchText=this.value; render(); document.getElementById(\'search\').focus();" style="width:70%"></div>';
+
+      houses.forEach(function (house) {
+        const rooms = ROOMS.filter(r => r.house === house);
+        const t = today();
+        const occupiedNow = BOOKINGS.filter(b =>
+          b.house === house && b.checkIn <= t && b.checkOut > t
+        );
+        const outOfOrder = rooms.filter(r => r.status === 'outoforder').length;
+        const free = rooms.length - occupiedNow.length - outOfOrder;
+        const suites = rooms.filter(r => r.type === 'Suite').length;
+
+        html += '<div class="card"><h3>' + house + ' Guest House</h3>';
+        html += '<div class="stats"><span>Total rooms: ' + rooms.length + ' (' + suites +
+          ' suites)</span><span>Occupied today: ' + occupiedNow.length +
+          '</span><span>Free today: ' + free +
+          '</span><span>Out of order: ' + outOfOrder + '</span></div></div>';
+
+        // Booking form
+        html += '<div class="card"><h4>New booking - ' + house + '</h4>';
+        html += '<input type="hidden" id="bHouse" value="' + house + '">';
+        html += '<select id="bRoom">' +
+          rooms.filter(r => r.status !== 'outoforder').map(r =>
+            '<option value="' + r.no + '">' + r.no + ' (' + r.type + ', ' + r.beds +
+            ' bed' + (r.beds > 1 ? 's' : '') + ')</option>'
+          ).join('') + '</select>';
+        html += '<input id="bName" placeholder="Guest name">' +
+          '<input id="bCode" placeholder="Employee code">' +
+          '<input id="bDesig" placeholder="Designation">' +
+          '<input id="bPhone" placeholder="Phone number">' +
+          '<input id="bDest" placeholder="Destination / centre">';
+        html += '<br>Check-in <input id="bIn" type="date" value="' + t + '">' +
+          ' Check-out <input id="bOut" type="date">';
+        html += '<select id="bRate">' +
+          Object.keys(RATES).map(k => '<option>' + k + '</option>').join('') +
+          '</select>';
+        html += '<button onclick="addBooking()">Book room</button></div>';
+
+        // Bookings list with search filter
+        const q = searchText.toLowerCase();
+        const list = BOOKINGS.filter(b => b.house === house).filter(b =>
+          !q || [b.name, b.code, b.room, b.designation].join(' ').toLowerCase().includes(q)
+        );
+        html += '<div class="card"><h4>Bookings - ' + house + '</h4>';
+        if (list.length === 0) {
+          html += '<p>No bookings yet.</p>';
+        } else {
+          html += '<div class="table-wrap"><table><tr><th>Room</th><th>Guest</th><th>Code</th>' +
+            '<th>Designation</th><th>Phone</th><th>Destination</th><th>Check-in</th>' +
+            '<th>Check-out</th><th>Rate</th><th>Nights</th><th>Bill (Rs)</th><th>Action</th></tr>';
+          list.forEach(function (b) {
+            const n = nightsBetween(b.checkIn, b.checkOut);
+            html += '<tr><td>' + b.room + '</td><td>' + b.name + '</td><td>' + b.code +
+              '</td><td>' + b.designation + '</td><td>' + b.phone + '</td><td>' + b.destination +
+              '</td><td>' + b.checkIn + '</td><td>' + b.checkOut + '</td>' +
+              '<td>' + b.category + ' (' + b.rate + ')</td><td>' + n + '</td><td>' + (n * b.rate) +
+              '</td><td><button onclick="extendStay(' + b.id +
+              ')">Extend</button><button onclick="removeBooking(' + b.id +
+              ')">Check out</button></td></tr>';
+          });
+          html += '</table></div>';
+        }
+        html += '</div>';
+
+        // Room status grid
+        html += '<div class="card"><h4>Room status today - ' + house + '</h4>';
+        rooms.forEach(function (r) {
+          const busy = occupiedNow.some(b => b.room === r.no);
+          const cls = r.status === 'outoforder' ? 'ooo' : (busy ? 'busy' : 'free');
+          html += '<span class="' + cls +
+            '" style="display:inline-block;width:46px;margin:2px;padding:4px;text-align:center;font-size:12px">' +
+            r.no + '</span>';
+        });
+        html += '<p><small>Green = free, red = occupied, grey = out of order</small></p></div>';
+      });
+
+      document.getElementById('app').innerHTML = html;
+    }
+
+    document.getElementById('pass').addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') doLogin();
+    });
+  </script>
+</body>
+</html>
